@@ -2,8 +2,11 @@ import pygame
 import serial
 import numpy as NP
 
+DBG_NO_COM = True     # for debugging w/out UART
+
 SCALE = 20
 FPS = 60
+COM = "COM3"
 
 IMG_SIZE = 28
 
@@ -21,6 +24,7 @@ BARS_TOP   = MARGIN
 BARS_VSPACING = IMG_H // 10
 BARS_VSEP     = BARS_VSPACING // 5
 ################ /WINDOW LAYOUT ###############
+BUF_LEN = 3 + 2 + 28*28//8 + 2*10   # header + pos_x|y + img data + scores
 SCORES_BASEIDX = 5 + 28*28//8
 
 
@@ -34,7 +38,8 @@ def main() -> None:
     screen = pygame.display.set_mode((WND_WIDTH, WND_HEIGHT), depth=32)
     pygame.display.set_caption("DLGN UART link")
     clock = pygame.time.Clock()
-    font = pygame.font.SysFont("consolas", size = BARS_VSPACING - BARS_VSEP)
+    font       = pygame.font.SysFont("consolas", size = BARS_VSPACING - BARS_VSEP)
+    font_small = pygame.font.SysFont("consolas", size = (BARS_VSPACING - BARS_VSEP) // 2)
 
     # Pre-map 32-bit native pixel colors
     wnd_bg_color = screen.map_rgb((200, 200, 200))
@@ -60,7 +65,7 @@ def main() -> None:
     scores_softmax = NP.zeros(10)
 
     # UART: open serial port
-    ser = serial.Serial("COM9", 115200, timeout=0.05)
+    ser = serial.Serial(COM, 115200, timeout=0.05)
 
     # The main loop for frame displays; frequency controlled by FPS constant
     while True:
@@ -71,7 +76,10 @@ def main() -> None:
         # UART: send the DLGN command
         ser.write( b"\x01" )
         # read the whole packet
-        buf = ser.read( 3 + 2 + 28 * 28 // 8 + 2 * 10 )
+        if DBG_NO_COM:
+            buf = bytearray(BUF_LEN)
+        else:
+            buf = ser.read( BUF_LEN )
 
         # Draw img data in the window
         idx_byte = 5    # skip 3B header & pos_x|y
@@ -96,20 +104,25 @@ def main() -> None:
         score_min = 65535
         score_max = 0
         for i in range( 10 ):
-            scores[i] = int.from_bytes(buf[SCORES_BASEIDX + i * 2 : SCORES_BASEIDX + (i+1) * 2], byteorder='little', signed=False)
+            #scores[i] = int.from_bytes(buf[SCORES_BASEIDX + i * 2 : SCORES_BASEIDX + (i+1) * 2], byteorder='little', signed=False)
+            scores[ i ] = 100 + i * 50;
             if scores[i] < score_min:
                 score_min = scores[i]
             if scores[i] > score_max:
                 score_max = scores[i]
 
-        # Erase score bars
+        # Erase score bars and max label
         screen.fill(bars_bg_color, rect=(BARS_LEFT, BARS_TOP, BARS_LEN, 10 * BARS_VSPACING))
+        screen.fill(wnd_bg_color,  rect=(BARS_LEFT, 0, BARS_LEN, MARGIN))
         # Draw score bars
         if SOFTMAX:
             scores_e = NP.exp(scores - NP.min(scores))
             scores_softmax = scores_e / NP.sum(scores_e)
             for i in range(10):
                 pygame.draw.rect(screen, color=bars_fg_color, rect=(BARS_LEFT, BARS_TOP + i * BARS_VSPACING + BARS_VSEP // 2, scores_softmax[i] * BARS_LEN, BARS_VSPACING - BARS_VSEP), width=0)
+            # max value
+            label = font_small.render(str(NP.max(scores_softmax)), True, (0, 0, 0))
+            screen.blit(label, (MARGIN + IMG_W + MARGIN + LABELS + BARS_LEN - label.get_width(), MARGIN - label.get_height()))
         else:
             score_range = score_max - score_min
             for i in range(10):
@@ -119,6 +132,9 @@ def main() -> None:
                     scores_rel[i] = 0
             for i in range(10):
                 pygame.draw.rect(screen, color=bars_fg_color, rect=(BARS_LEFT, BARS_TOP + i * BARS_VSPACING + BARS_VSEP // 2, scores_rel[i] * BARS_LEN, BARS_VSPACING - BARS_VSEP), width=0)
+            # max value
+            label = font_small.render(str(int(score_max - score_min)), True, (0, 0, 0))
+            screen.blit(label, (MARGIN + IMG_W + MARGIN + LABELS + BARS_LEN - label.get_width(), MARGIN - label.get_height()))
 
         # Event handling
         for event in pygame.event.get():
