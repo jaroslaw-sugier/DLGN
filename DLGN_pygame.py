@@ -79,8 +79,8 @@ def main() -> None:
         if DBG_NO_COM:
             buf = bytearray(BUF_LEN)
         else:
-            ser.write( b"\x01" )
             buf = ser.read( BUF_LEN )
+            ser.write( b"\x01" )
 
         # Draw img data in the window
         screen.fill(img_bg_color, rect=(MARGIN, MARGIN, IMG_W, IMG_H))  # erase img background
