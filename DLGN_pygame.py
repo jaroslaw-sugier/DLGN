@@ -7,6 +7,7 @@ DBG_NO_COM = False      # for debugging w/out UART
 SCALE = 20
 FPS = 60
 COM = "COM9"
+COM_BPS = 921600
 
 IMG_SIZE = 28
 
@@ -35,7 +36,7 @@ def main() -> None:
     
     # UART: open serial port and ASAP request the first DLGN frame
     if DBG_NO_COM == False:
-        ser = serial.Serial(COM, 115200, timeout=1)
+        ser = serial.Serial(COM, COM_BPS, timeout=1)
         ser.write( b"\x01" )    # command X"01"
 
     # Pygame initialization and window setup
@@ -160,11 +161,13 @@ def main() -> None:
                 return
             elif event.type == pygame.KEYDOWN and event.key == pygame.K_s or \
                  event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                # Toggle the SOFTMAX flag on the S key
+                # S or LMB = toggle the SOFTMAX flag
                 SOFTMAX = not SOFTMAX
             elif event.type == pygame.KEYDOWN and event.key == pygame.K_UP:
+                # UP = increase the input range for softmax calculation
                 SoftmaxInputRange += 1
             elif event.type == pygame.KEYDOWN and event.key == pygame.K_DOWN:
+                # DN = decrease the input range for softmax calculation
                 SoftmaxInputRange = max(1, SoftmaxInputRange - 1)
 
         # Update the window and sync to target FPS
