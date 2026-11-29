@@ -80,8 +80,10 @@ def main() -> None:
         if DBG_NO_COM:
             buf = bytearray(BUF_LEN)
         else:
-            buf = ser.read( BUF_LEN )
-            ser.write( b"\x01" )
+            if ser.in_waiting >= BUF_LEN:
+                # read only if a complete packet is waiting (otherwise keep the previous data)
+                buf = ser.read( BUF_LEN )
+                ser.write( b"\x01" )
 
         # Draw img data in the window
         screen.fill(img_bg_color, rect=(MARGIN, MARGIN, IMG_W, IMG_H))  # erase img background
@@ -131,12 +133,12 @@ def main() -> None:
             scores_softmax = scores_e / NP.sum(scores_e)
             for i in range(10):
                 pygame.draw.rect(screen, color=bars_fg_color, rect=(BARS_LEFT, BARS_TOP + i * BARS_VSPACING + BARS_VSEP // 2, scores_softmax[i] * BARS_LEN, BARS_VSPACING - BARS_VSEP), width=0)
+            # input range
+            label = font_small.render(f"SOFTMAX  (input scaled to 0-{SoftmaxInputRange})", True, (0, 0, 0))
+            screen.blit(label, (MARGIN + IMG_W + MARGIN + LABELS, MARGIN - label.get_height()))
             # max
             label = font_small.render(f"{NP.max(scores_softmax):.8f}", True, (0, 0, 0))
             screen.blit(label, (MARGIN + IMG_W + MARGIN + LABELS + BARS_LEN - label.get_width(), MARGIN - label.get_height()))
-            # input range
-            label = font_small.render(f"Input range for softmax: {SoftmaxInputRange}", True, (0, 0, 0))
-            screen.blit(label, (MARGIN + IMG_W + MARGIN + LABELS, MARGIN - label.get_height()))
         else:
             # scores from one's counting (int values)
             score_range = score_max - score_min
@@ -147,8 +149,11 @@ def main() -> None:
                     scores_rel[i] = 0
             for i in range(10):
                 pygame.draw.rect(screen, color=bars_fg_color, rect=(BARS_LEFT, BARS_TOP + i * BARS_VSPACING + BARS_VSEP // 2, scores_rel[i] * BARS_LEN, BARS_VSPACING - BARS_VSEP), width=0)
+            # score range
+            label = font_small.render(f"SCORES  (values minus MIN={int(score_min)})", True, (0, 0, 0))
+            screen.blit(label, (MARGIN + IMG_W + MARGIN + LABELS, MARGIN - label.get_height()))
             # max
-            label = font_small.render(f"0 - ... - {int(score_2ndmax - score_min)} - {int(score_max - score_min)}", True, (0, 0, 0))
+            label = font_small.render(f"0 | ... | {int(score_2ndmax - score_min)} | {int(score_max - score_min)}", True, (0, 0, 0))
             screen.blit(label, (MARGIN + IMG_W + MARGIN + LABELS + BARS_LEN - label.get_width(), MARGIN - label.get_height()))
 
         # Event handling
@@ -163,10 +168,10 @@ def main() -> None:
                  event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 # S or LMB = toggle the SOFTMAX flag
                 SOFTMAX = not SOFTMAX
-            elif event.type == pygame.KEYDOWN and event.key == pygame.K_UP:
+            elif event.type == pygame.KEYDOWN and event.key == pygame.K_UP and SOFTMAX:
                 # UP = increase the input range for softmax calculation
                 SoftmaxInputRange += 1
-            elif event.type == pygame.KEYDOWN and event.key == pygame.K_DOWN:
+            elif event.type == pygame.KEYDOWN and event.key == pygame.K_DOWN and SOFTMAX:
                 # DN = decrease the input range for softmax calculation
                 SoftmaxInputRange = max(1, SoftmaxInputRange - 1)
 
