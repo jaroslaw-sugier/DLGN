@@ -1,21 +1,31 @@
+# Previous ver. 1.0:
+#   UART protocol = cmd X"01" to request a new frame, read 3B header + 2pos_x|y + 28*28/8B img data + 2*10B scores
+# This file (ver. 1.1):
+#   refresh the window after receing a full packet (no timer(FPS))
+
 import pygame
 import serial
 import numpy as NP
+import time
 
-DBG_NO_COM = False      # for debugging w/out UART
-
-SCALE = 20
-FPS = 60
-COM = "COM9"
-COM_BPS = 921600
 
 IMG_SIZE = 28
+SCALE = 20
+
+COM = "COM9"
+COM_BPS = 921600
+DBG_NO_COM = False
 
 ################ WINDOW LAYOUT ################
 MARGIN   = 40
 LABELS   = 30   # h-spacing btw img and bars
 BARS_LEN = 800
 
+#################  DATA PACKET  ################
+BUF_LEN = 3 + 2 + 28*28//8 + 2*10   # header + pos_x|y + img data + scores
+SCORES_BASEIDX = 5 + 28*28//8
+
+################## COMPUTED ###################
 IMG_W      = IMG_SIZE * SCALE
 IMG_H      = IMG_SIZE * SCALE
 WND_WIDTH  = MARGIN + IMG_W + MARGIN + LABELS + BARS_LEN + MARGIN
@@ -24,26 +34,23 @@ BARS_LEFT  = MARGIN + IMG_W + MARGIN + LABELS
 BARS_TOP   = MARGIN
 BARS_VSPACING = IMG_H // 10
 BARS_VSEP     = BARS_VSPACING // 5
-################ /WINDOW LAYOUT ###############
-BUF_LEN = 3 + 2 + 28*28//8 + 2*10   # header + pos_x|y + img data + scores
-SCORES_BASEIDX = 5 + 28*28//8
+PACKET_RX_TIME = 10 * BUF_LEN / COM_BPS
 
 
+##################   MAIN   ###################
 def main() -> None:
     
     # Flag to toggle softmax display of scores via left mouse click
     SOFTMAX = False
     
-    # UART: open serial port and ASAP request the first DLGN frame
     if DBG_NO_COM == False:
+        # UART: open the port
         ser = serial.Serial(COM, COM_BPS, timeout=1)
-        ser.write( b"\x01" )    # command X"01"
 
     # Pygame initialization and window setup
     pygame.init()
     screen = pygame.display.set_mode((WND_WIDTH, WND_HEIGHT), depth=32)
     pygame.display.set_caption("DLGN via UART link")
-    clock = pygame.time.Clock()
     font       = pygame.font.SysFont("consolas", size = BARS_VSPACING - BARS_VSEP)
     font_small = pygame.font.SysFont("consolas", size = (BARS_VSPACING - BARS_VSEP) // 2)
 
@@ -57,7 +64,7 @@ def main() -> None:
 
     # Wnd background
     screen.fill(wnd_bg_color, rect=(0, 0, WND_WIDTH, WND_HEIGHT))
-    # # Frame around the image
+    # Frame around the image
     pygame.draw.rect(screen, color=(0,0,0), rect=(MARGIN - 1, MARGIN - 1, IMG_W + 2, IMG_H + 2), width=1)
 
     # Labels for the class bars
@@ -65,7 +72,8 @@ def main() -> None:
         label = font.render(str(i), True, (0, 0, 0))
         screen.blit(label, (MARGIN + IMG_W + MARGIN + LABELS // 2 - label.get_width() * 0.7, MARGIN + i * BARS_VSPACING + BARS_VSEP // 2))
 
-    # Arrays for score results
+    # Arrays for the results
+    buf = bytearray(BUF_LEN)
     scores          = NP.zeros(10)
     scores_rel      = NP.zeros(10)
     scores_e        = NP.zeros(10)
@@ -73,19 +81,52 @@ def main() -> None:
     
     SoftmaxInputRange = 10   # contorlled via kbd UP / DN
 
-    # The main loop for frame displays; refresh frequency controlled by the FPS constant
+    ############################ The main loop for frame displays; refresh frequency depends on events / UART RX (Refresh flag )
+    Refresh = True  # force refresh at the first iteration
     while True:
+        # Check events
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT or \
+               (event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE):
+                # Quit the program gracefully
+                if DBG_NO_COM == False:
+                    ser.close()
+                pygame.quit()
+                return
+            elif event.type == pygame.KEYDOWN and event.key == pygame.K_s or \
+                 event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                # S or LMB = toggle the SOFTMAX flag
+                SOFTMAX = not SOFTMAX
+                Refresh = True
+            elif event.type == pygame.KEYDOWN and event.key == pygame.K_UP and SOFTMAX:
+                # UP = increase the input range for softmax calculation
+                SoftmaxInputRange += 1
+                Refresh = True
+            elif event.type == pygame.KEYDOWN and event.key == pygame.K_DOWN and SOFTMAX:
+                # DN = decrease the input range for softmax calculation
+                SoftmaxInputRange = max(1, SoftmaxInputRange - 1)
+                Refresh = True
+            elif event.type == pygame.KEYDOWN and event.key == pygame.K_HOME and SOFTMAX:
+                # Home = reset the input range for softmax calculation
+                SoftmaxInputRange = 10
+                Refresh = True
 
-        # UART: read the whole packet & already send the DLGN command for the next one
-        if DBG_NO_COM:
-            buf = bytearray(BUF_LEN)
-        else:
-            if ser.in_waiting >= BUF_LEN:
-                # read only if a complete packet is waiting (otherwise keep the previous data)
-                buf = ser.read( BUF_LEN )
-                ser.write( b"\x01" )
+        if DBG_NO_COM == False:
+            # Check UART RX
+            if ser.in_waiting > 0:
+                while ser.in_waiting > BUF_LEN:
+                    ser.read( BUF_LEN )         # discard old packets
+                while ser.in_waiting < BUF_LEN:
+                    time.sleep(PACKET_RX_TIME) # wait for a complete packet
+                buf = ser.read( BUF_LEN )       # read the packet
+                Refresh = True
 
-        # Draw img data in the window
+        # Loop back if no refresh is needed
+        if Refresh == False:
+            continue
+
+        ################ Refresh the window acdcording to the packet
+        # Draw the img
         screen.fill(img_bg_color, rect=(MARGIN, MARGIN, IMG_W, IMG_H))  # erase img background
         idx_byte = 5    # skip 3B header & pos_x|y
         idx_bit = 0
@@ -156,28 +197,10 @@ def main() -> None:
             label = font_small.render(f"0 | ... | {int(score_2ndmax - score_min)} | {int(score_max - score_min)}", True, (0, 0, 0))
             screen.blit(label, (MARGIN + IMG_W + MARGIN + LABELS + BARS_LEN - label.get_width(), MARGIN - label.get_height()))
 
-        # Event handling
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT or \
-               (event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE):
-                # Quit the program gracefully
-                ser.close()
-                pygame.quit()
-                return
-            elif event.type == pygame.KEYDOWN and event.key == pygame.K_s or \
-                 event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                # S or LMB = toggle the SOFTMAX flag
-                SOFTMAX = not SOFTMAX
-            elif event.type == pygame.KEYDOWN and event.key == pygame.K_UP and SOFTMAX:
-                # UP = increase the input range for softmax calculation
-                SoftmaxInputRange += 1
-            elif event.type == pygame.KEYDOWN and event.key == pygame.K_DOWN and SOFTMAX:
-                # DN = decrease the input range for softmax calculation
-                SoftmaxInputRange = max(1, SoftmaxInputRange - 1)
-
-        # Update the window and sync to target FPS
+        # Update the display
         pygame.display.flip()
-        clock.tick(FPS)
+        Refresh = False
+        ############################ end of the main loop
 
 
 if __name__ == "__main__":
